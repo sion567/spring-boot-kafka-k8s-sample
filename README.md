@@ -1,0 +1,4 @@
+./gradlew generateProto
+
+./gradlew bootRun
+

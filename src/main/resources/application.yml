@@ -1,0 +1,66 @@
+spring:
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+    hikari:
+      # 虚拟线程环境下，可以适当增加连接池大小
+      # 建议公式：(CPU核心数 * 2) + 磁盘有效 IO
+      maximum-pool-size: 50
+      # 缩短超时时间，配合虚拟线程快速失败
+      connection-timeout: 5000
+      idle-timeout: 30000
+  jpa:
+    show-sql: true
+    hibernate:
+      ddl-auto: update
+    open-in-view: false # 强烈建议关闭，减少连接占用时间
+    properties:
+      hibernate:
+        # 开启批量插入/更新，配合 Kafka 批量消费
+        jdbc.batch_size: 50
+        order_inserts: true
+        order_updates: true
+        dialect: org.hibernate.dialect.H2Dialect
+
+  kafka:
+    bootstrap-servers: localhost:9092
+
+    # --- 生產者配置 (發送端) ---
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: 1 # 平衡性能與可靠性，Leader 收到即返回
+      retries: 3
+      batch-size: 65536 # 64KB 批處理，抗壓關鍵
+      buffer-memory: 67108864 # 64MB 緩衝區，防止虛擬線程併發寫入時阻塞
+      compression-type: lz4 # 性能最好的壓縮算法
+      properties:
+        linger.ms: 10 # 等待 10ms 湊批次，大幅提升吞吐量
+        max.block.ms: 60000 # 緩衝區滿時的最大等待時間
+        request.timeout.ms: 30000
+        enable.idempotence: true # 启用幂等性，保证即使重试也不会导致消息重复
+        delivery.timeout.ms: 30000 # 设置发送总超时时间，涵盖了重试的等待时间
+
+    # --- 消費者配置 (接收端) ---
+    consumer:
+      group-id: order-service-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false # 建議手動提交，保證數據不丟失
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      max-poll-records: 500 # 每次拉取 500 條，配合虛擬線程快速處理
+      properties:
+        session.timeout.ms: 45000
+        max.poll.interval.ms: 300000 # 如果業務處理慢，調大此值防止被剔出組
+
+    # --- 監聽器配置 ---
+    listener:
+      concurrency: 10 # 每個節點開啟 10 個並發監聽線程
+      ack-mode: manual_immediate # 手動立即提交模式
+      missing-topics-fatal: false
+
